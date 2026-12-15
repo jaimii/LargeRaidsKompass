@@ -37,6 +37,7 @@ import org.bukkit.block.banner.Pattern;
 import org.bukkit.block.banner.PatternType;
 import org.bukkit.boss.BarColor;
 import org.bukkit.boss.BossBar;
+import org.bukkit.craftbukkit.entity.CraftMob;
 import org.bukkit.craftbukkit.entity.CraftRaider;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
@@ -181,7 +182,7 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
         ravager.getAttribute(Attribute.MAX_HEALTH).setBaseValue(ravagerHealth);
         ravager.getAttribute(Attribute.ATTACK_DAMAGE).setBaseValue(ravagerDamage);
         ravager.setHealth(ravagerHealth);
-        ravager.setPersistenceRequired(true);
+        ((CraftMob) ravager).getHandle().setPersistenceRequired();
 
         PersistentDataContainer ravagerPdc = ravager.getPersistentDataContainer();
         ravagerPdc.set(juggernautKey, PersistentDataType.BYTE, (byte) 0);
@@ -194,7 +195,7 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
         Illusioner arch = (Illusioner) world.spawnEntity(location, EntityType.ILLUSIONER);
         arch.customName(ARCH_ILLAGER_NAME);
         arch.setCustomNameVisible(true);
-        arch.setPersistenceRequired(true);;
+        ((CraftMob) arch).getHandle().setPersistenceRequired();
 
         AttributeInstance maxHealthAttr = arch.getAttribute(Attribute.MAX_HEALTH);
         if (maxHealthAttr != null) {
@@ -792,7 +793,7 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
                 clone.setCustomNameVisible(true);
                 clone.setGlowing(true);
                 clone.setPatrolLeader(true);
-                clone.setPersistenceRequired(true);
+                ((CraftMob) clone).getHandle().setPersistenceRequired();
 
                 EntityEquipment equip = clone.getEquipment();
                 if (equip != null) {

@@ -30,6 +30,7 @@ import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.block.banner.Pattern;
 import org.bukkit.block.banner.PatternType;
+import org.bukkit.craftbukkit.entity.CraftMob;
 import org.bukkit.craftbukkit.entity.CraftRaider;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
@@ -439,7 +440,7 @@ public class AdjudicatorManager implements CustomRaiderManager, Listener {
         vindicator.setHealth(health);
 
         vindicator.getAttribute(Attribute.ARMOR).setBaseValue(8.0);
-        vindicator.setPersistenceRequired(true);
+        ((CraftMob) vindicator).getHandle().setPersistenceRequired();
 
         EntityEquipment equipment = vindicator.getEquipment();
         if (equipment != null) {
@@ -476,7 +477,7 @@ public class AdjudicatorManager implements CustomRaiderManager, Listener {
 
         horse.setTamed(true);
         horse.customName(STEED_NAME);
-        horse.setPersistenceRequired(true);
+        ((CraftMob) horse).getHandle().setPersistenceRequired();
         horse.getPersistentDataContainer().set(adjudicatorKey, PersistentDataType.BYTE, (byte) 0);
 
         Vindicator vindicator = (Vindicator) location.getWorld().spawnEntity(location, EntityType.VINDICATOR);
@@ -490,7 +491,7 @@ public class AdjudicatorManager implements CustomRaiderManager, Listener {
         vindicator.setHealth(health);
 
         vindicator.getAttribute(Attribute.ARMOR).setBaseValue(8.0);
-        vindicator.setPersistenceRequired(true);
+        ((CraftMob) vindicator).getHandle().setPersistenceRequired();
 
         EntityEquipment equipment = vindicator.getEquipment();
         if (equipment != null) {
