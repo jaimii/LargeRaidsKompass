@@ -6,11 +6,6 @@ import java.util.UUID;
 import javax.annotation.Nullable;
 
 public interface AbstractRaidWrapper {
-    /**
-     * Returns if the wrapped NMS raid is {@code null}.
-     *
-     * @return {@code true} if NMS raid is {@code null}
-     */
     boolean isEmpty();
 
     void stop();
@@ -28,6 +23,10 @@ public interface AbstractRaidWrapper {
     void setGroupsSpawned(int groupsSpawned);
 
     int getTotalRaidersAlive();
+
+    void hideVanillaBossBar();
+
+    float getBossBarProgress();
 
     void joinRaid(int i, AbstractRaiderWrapper raider, @Nullable AbstractBlockPositionWrapper blockPosition,
                   boolean flag);

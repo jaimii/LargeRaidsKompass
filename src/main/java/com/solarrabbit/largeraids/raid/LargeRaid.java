@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +38,7 @@ import com.solarrabbit.largeraids.util.VersionUtil;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.TooltipDisplay;
 
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.title.Title;
 import net.kyori.adventure.util.Ticks;
@@ -61,6 +63,9 @@ import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Illusioner;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Mob;
+import org.bukkit.entity.Pillager;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Raider;
 import org.bukkit.inventory.EntityEquipment;
@@ -70,6 +75,7 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Vector;
 
 public class LargeRaid {
     public static final String RAID_MEMBER_KEY = "largeraid_spawned";
@@ -77,9 +83,22 @@ public class LargeRaid {
     private static final double RADIUS_SQ = RADIUS * RADIUS;
     private static final double OUT_OF_BOUNDS_SQ = (RADIUS + 16) * (RADIUS + 16);
     private static final double CENTER_GLITCH_SQ = 256.0;
+    private static final double PILLAGER_SOFT_BOUND = 92.0;
+    private static final double PILLAGER_SOFT_BOUND_SQ = PILLAGER_SOFT_BOUND * PILLAGER_SOFT_BOUND;
+    private static final double PILLAGER_HARD_BOUND = 104.0;
+    private static final double PILLAGER_HARD_BOUND_SQ = PILLAGER_HARD_BOUND * PILLAGER_HARD_BOUND;
     private static final int VANILLA_RAID_OMEN_LEVEL = 2;
     private static final int INVULNERABLE_TICKS = 20;
+
+    private static final Component TITLE_RAID = Component.text("ʀᴀɪᴅ");
+    private static final Component TITLE_REMAINING_1 = Component.text("ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 1");
+    private static final Component TITLE_REMAINING_2 = Component.text("ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 2");
+    private static final Component TITLE_VICTORY = Component.text("ʀᴀɪᴅ - ᴠɪᴄᴛᴏʀʏ");
+    private static final Component TITLE_DEFEAT = Component.text("ʀᴀɪᴅ - ᴅᴇꜰᴇᴀᴛ");
+
     private static final PotionEffect GLOW_EFFECT = new PotionEffect(PotionEffectType.GLOWING, 35, 0, false, false);
+    private static final PotionEffect SPAWN_PROTECTION = new PotionEffect(
+            PotionEffectType.RESISTANCE, INVULNERABLE_TICKS, 4, false, false, false);
     private static final Title.Times WAVE_TITLE_TIMES = Title.Times.times(
             Ticks.duration(10), Ticks.duration(70), Ticks.duration(20));
     private static final ItemStack OMINOUS_BANNER_TEMPLATE = createOminousBanner();
@@ -94,6 +113,14 @@ public class LargeRaid {
     private final Map<UUID, Double> playerDamage;
     private final Map<UUID, Location> waveRaiderLocations;
     private final Set<Chunk> ticketedChunks;
+    private final Set<Pillager> boundedPillagers;
+
+    // Optimized Adventure Raid BossBar + state cache
+    private final BossBar raidBossBar;
+    private final Set<Player> barViewers;
+    private Component lastBarTitle;
+    private BossBar.Color lastBarColor;
+    private float lastBarProgress;
 
     private int totalWaves;
     private int omenLevel;
@@ -123,6 +150,12 @@ public class LargeRaid {
         this.playerDamage = new HashMap<>();
         this.waveRaiderLocations = new HashMap<>();
         this.ticketedChunks = new HashSet<>();
+        this.boundedPillagers = new HashSet<>();
+        this.barViewers = new HashSet<>();
+        this.lastBarTitle = TITLE_RAID;
+        this.lastBarColor = BossBar.Color.RED;
+        this.lastBarProgress = 0.0f;
+        this.raidBossBar = BossBar.bossBar(TITLE_RAID, 0.0f, BossBar.Color.RED, BossBar.Overlay.NOTCHED_10);
         this.omenLevel = Math.min(this.maxTotalWaves, omenLevel);
         this.totalWaves = Math.max(5, this.omenLevel);
         this.pendingRestore = false;
@@ -169,6 +202,7 @@ public class LargeRaid {
             return false;
 
         setRaid(VersionUtil.getCraftRaidWrapper(raid).getRaid());
+        updateRaidBossBar(true);
 
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (currentRaid == null || currentRaid.getStatus() == RaidStatus.STOPPED)
@@ -185,6 +219,7 @@ public class LargeRaid {
     void triggerNextWave() {
         currentWave++;
         waveRaiderLocations.clear();
+        boundedPillagers.clear();
         broadcastWave();
 
         Location center = getCenter();
@@ -205,6 +240,7 @@ public class LargeRaid {
         if (isLastWave())
             prepareLastWave();
 
+        updateRaidBossBar(true);
         plugin.getRaidManager().saveRaids();
     }
 
@@ -252,9 +288,8 @@ public class LargeRaid {
             return;
         }
 
-        List<Raider> newRaiders = new ArrayList<>();
-        List<Entity> nonRaiderVehicles = new ArrayList<>();
         waveRaiderLocations.clear();
+        boundedPillagers.clear();
 
         if (shouldSpawnArchIllager()) {
             ArchIllagerManager archManager = (ArchIllagerManager) plugin.getMobManagers().getMobManager(ArchIllager.class);
@@ -262,24 +297,29 @@ public class LargeRaid {
             VanillaRaiderManager vanillaManager = (VanillaRaiderManager) plugin.getMobManagers().getMobManager(VanillaRaider.class);
 
             List<com.solarrabbit.largeraids.raid.mob.Raider> secretWaveMobs = new ArrayList<>(5);
-            secretWaveMobs.add(archManager.spawn(loc));
-            secretWaveMobs.add(adjManager.spawnRider(loc));
-            secretWaveMobs.add(adjManager.spawnRider(loc));
+            try {
+                secretWaveMobs.add(archManager.spawn(loc));
+                secretWaveMobs.add(adjManager.spawnRider(loc));
+                secretWaveMobs.add(adjManager.spawnRider(loc));
 
-            for (int i = 0; i < 2; i++) {
-                VanillaRiderRaider patrolRider = vanillaManager.spawnRider(loc, EntityType.PILLAGER);
-                Raider pillager = patrolRider.getBukkitEntity();
-                pillager.setPatrolLeader(true);
-                EntityEquipment equip = pillager.getEquipment();
-                if (equip != null) {
-                    equip.setHelmet(OMINOUS_BANNER_TEMPLATE.clone());
-                    equip.setHelmetDropChance(1.0f);
+                for (int i = 0; i < 2; i++) {
+                    VanillaRiderRaider patrolRider = vanillaManager.spawnRider(loc, EntityType.PILLAGER);
+                    Raider pillager = patrolRider.getBukkitEntity();
+                    pillager.setPatrolLeader(true);
+                    EntityEquipment equip = pillager.getEquipment();
+                    if (equip != null) {
+                        equip.setHelmet(OMINOUS_BANNER_TEMPLATE.clone());
+                        equip.setHelmetDropChance(1.0f);
+                    }
+                    secretWaveMobs.add(patrolRider);
                 }
-                secretWaveMobs.add(patrolRider);
+            } catch (Throwable e) {
+                plugin.getLogger().warning("Error spawning secret final wave mob: " + e.getMessage());
+                e.printStackTrace();
             }
 
             for (com.solarrabbit.largeraids.raid.mob.Raider entity : secretWaveMobs) {
-                registerSpawnedWaveEntity(entity, nmsRaid, newRaiders, nonRaiderVehicles);
+                registerSpawnedWaveEntity(entity, nmsRaid);
             }
         } else {
             for (Map.Entry<Function<Location, ? extends com.solarrabbit.largeraids.raid.mob.Raider>, Integer> kv : raidConfig
@@ -287,8 +327,13 @@ public class LargeRaid {
                 int count = kv.getValue();
                 Function<Location, ? extends com.solarrabbit.largeraids.raid.mob.Raider> supplier = kv.getKey();
                 for (int i = 0; i < count; i++) {
-                    com.solarrabbit.largeraids.raid.mob.Raider entity = supplier.apply(loc);
-                    registerSpawnedWaveEntity(entity, nmsRaid, newRaiders, nonRaiderVehicles);
+                    try {
+                        com.solarrabbit.largeraids.raid.mob.Raider entity = supplier.apply(loc);
+                        registerSpawnedWaveEntity(entity, nmsRaid);
+                    } catch (Throwable e) {
+                        plugin.getLogger().warning("Failed to spawn wave raider: " + e.getMessage());
+                        e.printStackTrace();
+                    }
                 }
             }
         }
@@ -296,12 +341,6 @@ public class LargeRaid {
         if (raidTarget != null) {
             setRaiderTarget();
         }
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            for (Raider raider : newRaiders)
-                raider.setInvulnerable(false);
-            for (Entity vehicle : nonRaiderVehicles)
-                vehicle.setInvulnerable(false);
-        }, INVULNERABLE_TICKS);
 
         for (Raider raider : raiders) {
             nmsRaid.removeFromRaid(VersionUtil.getCraftRaiderWrapper(raider).getHandle(), true);
@@ -312,26 +351,197 @@ public class LargeRaid {
     }
 
     private void registerSpawnedWaveEntity(com.solarrabbit.largeraids.raid.mob.Raider entity,
-                                           AbstractRaidWrapper nmsRaid, List<Raider> newRaiders, List<Entity> nonRaiderVehicles) {
+                                           AbstractRaidWrapper nmsRaid) {
         Raider bukkitEntity = (Raider) entity.getBukkitEntity();
+        bukkitEntity.setInvulnerable(false);
+        bukkitEntity.addPotionEffect(SPAWN_PROTECTION);
         bukkitEntity.getPersistentDataContainer().set(memberKey, PersistentDataType.INTEGER, this.currentWave);
         nmsRaid.joinRaid(2, VersionUtil.getCraftRaiderWrapper(bukkitEntity).getHandle(), null, true);
-        bukkitEntity.setInvulnerable(true);
-        newRaiders.add(bukkitEntity);
         waveRaiderLocations.put(bukkitEntity.getUniqueId(), bukkitEntity.getLocation());
+
+        if (bukkitEntity instanceof Pillager pillager) {
+            boundedPillagers.add(pillager);
+        }
 
         if (entity instanceof RiderRaider riderRaider) {
             Entity vehicle = riderRaider.getVehicle();
             if (vehicle instanceof Raider ravager) {
+                ravager.setInvulnerable(false);
+                ravager.addPotionEffect(SPAWN_PROTECTION);
                 ravager.getPersistentDataContainer().set(memberKey, PersistentDataType.INTEGER, this.currentWave);
                 nmsRaid.joinRaid(2, VersionUtil.getCraftRaiderWrapper(ravager).getHandle(), null, true);
-                ravager.setInvulnerable(true);
-                newRaiders.add(ravager);
                 waveRaiderLocations.put(ravager.getUniqueId(), ravager.getLocation());
             } else if (vehicle != null) {
+                vehicle.setInvulnerable(false);
+                if (vehicle instanceof LivingEntity livingVehicle) {
+                    livingVehicle.addPotionEffect(SPAWN_PROTECTION);
+                }
                 vehicle.getPersistentDataContainer().set(memberKey, PersistentDataType.INTEGER, this.currentWave);
-                vehicle.setInvulnerable(true);
-                nonRaiderVehicles.add(vehicle);
+            }
+        }
+    }
+
+    // --- Optimized Small Caps Raid BossBar ---
+
+    void updateRaidBossBar(boolean syncViewers) {
+        if (currentNMSRaid == null || currentNMSRaid.isEmpty()) return;
+
+        BossBar.Color desiredColor = shouldSpawnArchIllager() ? BossBar.Color.BLUE : BossBar.Color.RED;
+        if (desiredColor != lastBarColor) {
+            lastBarColor = desiredColor;
+            raidBossBar.color(desiredColor);
+        }
+
+        Component desiredTitle = TITLE_RAID;
+        if (firstWaveSpawned()) {
+            int alive = getTotalRaidersAlive();
+            if (alive == 1) {
+                desiredTitle = TITLE_REMAINING_1;
+            } else if (alive == 2) {
+                desiredTitle = TITLE_REMAINING_2;
+            }
+        }
+        if (desiredTitle != lastBarTitle) {
+            lastBarTitle = desiredTitle;
+            raidBossBar.name(desiredTitle);
+        }
+
+        float progress = Math.min(1.0f, Math.max(0.0f, currentNMSRaid.getBossBarProgress()));
+        if (Math.abs(progress - lastBarProgress) > 1e-4f) {
+            lastBarProgress = progress;
+            raidBossBar.progress(progress);
+        }
+
+        if (syncViewers) {
+            syncBossBarViewers();
+        }
+    }
+
+    private void syncBossBarViewers() {
+        Location center = getCenter();
+        World world = center.getWorld();
+        if (world == null) return;
+
+        // Remove players who logged out, changed worlds, or walked out of radius
+        if (!barViewers.isEmpty()) {
+            Iterator<Player> itr = barViewers.iterator();
+            while (itr.hasNext()) {
+                Player viewer = itr.next();
+                if (!viewer.isOnline() || !world.equals(viewer.getWorld())
+                        || viewer.getLocation().distanceSquared(center) > RADIUS_SQ) {
+                    viewer.hideBossBar(raidBossBar);
+                    itr.remove();
+                }
+            }
+        }
+
+        // Add any players in the world who entered the radius (zero intermediate allocations)
+        for (Player player : world.getPlayers()) {
+            if (player.getLocation().distanceSquared(center) <= RADIUS_SQ) {
+                if (barViewers.add(player)) {
+                    player.showBossBar(raidBossBar);
+                }
+            }
+        }
+    }
+
+    public void hideRaidBossBar() {
+        if (barViewers.isEmpty()) return;
+        for (Player viewer : barViewers) {
+            if (viewer.isOnline()) {
+                viewer.hideBossBar(raidBossBar);
+            }
+        }
+        barViewers.clear();
+    }
+
+    // --- Pillager Raid-Radius Containment ---
+
+    void scanNearbyPillagers() {
+        Location center = getCenter();
+        World world = center.getWorld();
+        if (world == null) return;
+
+        if (currentRaid != null) {
+            for (Raider raider : currentRaid.getRaiders()) {
+                if (raider instanceof Pillager pillager && !pillager.isDead() && pillager.isValid()) {
+                    boundedPillagers.add(pillager);
+                }
+            }
+        }
+
+        for (Pillager pillager : world.getNearbyEntitiesByType(
+                Pillager.class, center, PILLAGER_HARD_BOUND, 64.0, PILLAGER_HARD_BOUND)) {
+            if (!pillager.isDead() && pillager.isValid()) {
+                double dx = pillager.getLocation().getX() - center.getX();
+                double dz = pillager.getLocation().getZ() - center.getZ();
+                if (dx * dx + dz * dz <= PILLAGER_HARD_BOUND_SQ) {
+                    boundedPillagers.add(pillager);
+                }
+            }
+        }
+    }
+
+    void enforcePillagerBounds() {
+        if (boundedPillagers.isEmpty()) return;
+        Location center = getCenter();
+        World world = center.getWorld();
+        if (world == null) return;
+
+        Iterator<Pillager> itr = boundedPillagers.iterator();
+        while (itr.hasNext()) {
+            Pillager pillager = itr.next();
+            if (pillager == null || pillager.isDead() || !pillager.isValid() || !world.equals(pillager.getWorld())) {
+                itr.remove();
+                continue;
+            }
+
+            Entity vehicle = pillager.getVehicle();
+            LivingEntity mover = (vehicle instanceof LivingEntity lv && !lv.isDead() && lv.isValid()) ? lv : pillager;
+            Location moverLoc = mover.getLocation();
+
+            double dx = moverLoc.getX() - center.getX();
+            double dz = moverLoc.getZ() - center.getZ();
+            double distSq = dx * dx + dz * dz;
+
+            if (distSq > PILLAGER_HARD_BOUND_SQ) {
+                double dist = Math.sqrt(distSq);
+                double nx = dx / dist;
+                double nz = dz / dist;
+                double targetX = center.getX() + nx * 96.0;
+                double targetZ = center.getZ() + nz * 96.0;
+                int groundY = world.getHighestBlockYAt(
+                        (int) Math.floor(targetX), (int) Math.floor(targetZ), HeightMap.MOTION_BLOCKING_NO_LEAVES);
+
+                Location safeLoc = new Location(world, targetX, groundY + 1.0, targetZ, moverLoc.getYaw(), moverLoc.getPitch());
+                mover.teleport(safeLoc);
+                mover.setVelocity(new Vector(-nx * 0.35, 0.1, -nz * 0.35));
+                if (mover instanceof Mob mob) {
+                    mob.getPathfinder().moveTo(center, 1.15);
+                }
+            } else if (distSq > PILLAGER_SOFT_BOUND_SQ) {
+                double dist = Math.sqrt(distSq);
+                double nx = dx / dist;
+                double nz = dz / dist;
+
+                Vector vel = mover.getVelocity();
+                double outwardDot = vel.getX() * nx + vel.getZ() * nz;
+                if (outwardDot > 0) {
+                    mover.setVelocity(new Vector(
+                            vel.getX() - outwardDot * nx - nx * 0.15,
+                            vel.getY(),
+                            vel.getZ() - outwardDot * nz - nz * 0.15
+                    ));
+                }
+
+                double inwardX = center.getX() + nx * 76.0;
+                double inwardZ = center.getZ() + nz * 76.0;
+                int groundY = world.getHighestBlockYAt(
+                        (int) Math.floor(inwardX), (int) Math.floor(inwardZ), HeightMap.MOTION_BLOCKING_NO_LEAVES);
+                Location inwardLoc = new Location(world, inwardX, groundY + 1.0, inwardZ);
+                if (mover instanceof Mob mob) {
+                    mob.getPathfinder().moveTo(inwardLoc, 1.15);
+                }
             }
         }
     }
@@ -352,6 +562,9 @@ public class LargeRaid {
 
     private void removeRaiderAndMount(Raider raider) {
         waveRaiderLocations.remove(raider.getUniqueId());
+        if (raider instanceof Pillager pillager) {
+            boundedPillagers.remove(pillager);
+        }
         Entity vehicle = raider.getVehicle();
         if (vehicle != null) {
             waveRaiderLocations.remove(vehicle.getUniqueId());
@@ -397,8 +610,10 @@ public class LargeRaid {
     }
 
     public void stopRaid() {
+        hideRaidBossBar();
         releaseChunkTickets();
         waveRaiderLocations.clear();
+        boundedPillagers.clear();
         Location center = getCenter();
         AbstractRaidWrapper nmsRaid = this.currentNMSRaid;
         Raid raidToClean = this.currentRaid;
@@ -420,6 +635,14 @@ public class LargeRaid {
     }
 
     void announceVictory() {
+        boundedPillagers.clear();
+        lastBarTitle = TITLE_VICTORY;
+        lastBarProgress = 1.0f;
+        raidBossBar.name(TITLE_VICTORY);
+        raidBossBar.progress(1.0f);
+        syncBossBarViewers();
+        Bukkit.getScheduler().runTaskLater(plugin, this::hideRaidBossBar, 200L);
+
         Sound sound = raidConfig.getSounds().getVictorySound();
         if (sound != null)
             playSoundToPlayersInRadius(sound);
@@ -432,6 +655,14 @@ public class LargeRaid {
     }
 
     void announceDefeat() {
+        boundedPillagers.clear();
+        lastBarTitle = TITLE_DEFEAT;
+        lastBarProgress = 1.0f;
+        raidBossBar.name(TITLE_DEFEAT);
+        raidBossBar.progress(1.0f);
+        syncBossBarViewers();
+        Bukkit.getScheduler().runTaskLater(plugin, this::hideRaidBossBar, 200L);
+
         Sound sound = raidConfig.getSounds().getDefeatSound();
         if (sound != null)
             playSoundToPlayersInRadius(sound);
@@ -623,6 +854,9 @@ public class LargeRaid {
     void setRaid(Raid raid) {
         this.currentRaid = raid;
         this.currentNMSRaid = (raid == null) ? null : VersionUtil.getCraftRaidWrapper(raid).getHandle();
+        if (this.currentNMSRaid != null && !this.currentNMSRaid.isEmpty()) {
+            this.currentNMSRaid.hideVanillaBossBar();
+        }
     }
 
     private void playSoundToPlayersInRadius(Sound sound) {
@@ -843,6 +1077,7 @@ public class LargeRaid {
             if (isLastWave()) {
                 prepareLastWave();
             }
+            updateRaidBossBar(true);
         }
     }
 
@@ -904,12 +1139,17 @@ public class LargeRaid {
 
         if (!restoredRaiders.isEmpty() && nmsRaid != null && !nmsRaid.isEmpty()) {
             waveRaiderLocations.clear();
+            boundedPillagers.clear();
             for (Raider raider : restoredRaiders) {
                 raider.setInvulnerable(false);
                 raider.getPersistentDataContainer().set(memberKey, PersistentDataType.INTEGER, this.currentWave);
                 nmsRaid.joinRaid(2, VersionUtil.getCraftRaiderWrapper(raider).getHandle(), null, true);
                 waveRaiderLocations.put(raider.getUniqueId(), raider.getLocation());
                 manager.restoreCustomRaiderState(raider, center);
+
+                if (raider instanceof Pillager pillager) {
+                    boundedPillagers.add(pillager);
+                }
 
                 Entity vehicle = raider.getVehicle();
                 if (vehicle instanceof Raider ravager && !ravager.isDead() && ravager.isValid()) {
@@ -964,6 +1204,7 @@ public class LargeRaid {
 
         releaseChunkTickets();
         this.pendingRestore = false;
+        updateRaidBossBar(true);
     }
 
     public void saveToConfig(ConfigurationSection section) {

@@ -1,7 +1,7 @@
 package com.solarrabbit.largeraids.versioned.nms;
 
-import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.Collections;
 import java.util.Set;
 import java.util.UUID;
@@ -12,29 +12,38 @@ import com.solarrabbit.largeraids.nms.AbstractBlockPositionWrapper;
 import com.solarrabbit.largeraids.nms.AbstractRaidWrapper;
 import com.solarrabbit.largeraids.nms.AbstractRaiderWrapper;
 
+import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.raid.Raid;
 
 public class RaidWrapper implements AbstractRaidWrapper {
-    private static final MethodHandle GROUPS_SPAWNED_SETTER;
+    private static final VarHandle GROUPS_SPAWNED_HANDLE;
+    private static final VarHandle RAID_EVENT_HANDLE;
 
     static {
-        MethodHandle setter = null;
+        VarHandle groupsHandle = null;
+        VarHandle eventHandle = null;
         try {
-            setter = MethodHandles.privateLookupIn(Raid.class, MethodHandles.lookup())
-                    .findSetter(Raid.class, "groupsSpawned", int.class);
+            MethodHandles.Lookup privateLookup = MethodHandles.privateLookupIn(Raid.class, MethodHandles.lookup());
+            groupsHandle = privateLookup.findVarHandle(Raid.class, "groupsSpawned", int.class);
+            eventHandle = privateLookup.findVarHandle(Raid.class, "raidEvent", ServerBossEvent.class);
         } catch (ReflectiveOperationException e) {
             e.printStackTrace();
         }
-        GROUPS_SPAWNED_SETTER = setter;
+        GROUPS_SPAWNED_HANDLE = groupsHandle;
+        RAID_EVENT_HANDLE = eventHandle;
     }
 
     final Raid raid;
     final ServerLevel server;
+    private final ServerBossEvent raidEvent;
 
     RaidWrapper(Raid raid, ServerLevel server) {
         this.raid = raid;
         this.server = server;
+        this.raidEvent = (raid != null && RAID_EVENT_HANDLE != null)
+                ? (ServerBossEvent) RAID_EVENT_HANDLE.get(raid)
+                : null;
     }
 
     @Override
@@ -78,17 +87,25 @@ public class RaidWrapper implements AbstractRaidWrapper {
 
     @Override
     public void setGroupsSpawned(int groupsSpawned) {
-        if (this.raid == null || GROUPS_SPAWNED_SETTER == null) return;
-        try {
-            GROUPS_SPAWNED_SETTER.invokeExact(this.raid, groupsSpawned);
-        } catch (Throwable e) {
-            e.printStackTrace();
-        }
+        if (this.raid == null || GROUPS_SPAWNED_HANDLE == null) return;
+        GROUPS_SPAWNED_HANDLE.set(this.raid, groupsSpawned);
     }
 
     @Override
     public int getTotalRaidersAlive() {
         return this.raid == null ? 0 : this.raid.getTotalRaidersAlive();
+    }
+
+    @Override
+    public void hideVanillaBossBar() {
+        if (this.raidEvent != null) {
+            this.raidEvent.setVisible(false);
+        }
+    }
+
+    @Override
+    public float getBossBarProgress() {
+        return this.raidEvent == null ? 1.0f : this.raidEvent.getProgress();
     }
 
     @Override

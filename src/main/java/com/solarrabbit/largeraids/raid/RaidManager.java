@@ -171,6 +171,7 @@ public class RaidManager implements Listener {
             return;
         getLargeRaid(evt.getRaid()).ifPresent(largeRaid -> {
             if (!largeRaid.isPendingRestore()) {
+                largeRaid.hideRaidBossBar();
                 currentRaids.remove(largeRaid);
                 saveRaids();
             }
@@ -204,6 +205,11 @@ public class RaidManager implements Listener {
             boolean isCustom = isCustomMobEntity(raider);
             if (!isMember && !isCustom)
                 continue;
+
+            raider.setInvulnerable(false);
+            if (raider.getVehicle() != null) {
+                raider.getVehicle().setInvulnerable(false);
+            }
 
             Optional<LargeRaid> matchingRaid = currentRaids.stream()
                     .filter(r -> r.getCenter().getWorld() != null
@@ -320,6 +326,9 @@ public class RaidManager implements Listener {
 
     private void tick() {
         tickCounter++;
+        boolean updateBossBar = (tickCounter % 2 == 0);
+        boolean checkBounds = (tickCounter % 5 == 0);
+        boolean syncBarViewers = (tickCounter % 10 == 0);
         boolean refreshGlow = (tickCounter % 20 == 0);
 
         if (!currentRaids.isEmpty()) {
@@ -333,8 +342,19 @@ public class RaidManager implements Listener {
                     setIdle();
                     largeRaid.triggerNextWave();
                     setActive();
-                } else if (refreshGlow && largeRaid.areRaidersOutlined()) {
-                    largeRaid.applyGlowing();
+                } else {
+                    if (updateBossBar) {
+                        largeRaid.updateRaidBossBar(syncBarViewers);
+                    }
+                    if (refreshGlow) {
+                        largeRaid.scanNearbyPillagers();
+                        if (largeRaid.areRaidersOutlined()) {
+                            largeRaid.applyGlowing();
+                        }
+                    }
+                    if (checkBounds) {
+                        largeRaid.enforcePillagerBounds();
+                    }
                 }
             }
         }
