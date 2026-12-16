@@ -90,11 +90,14 @@ public class LargeRaid {
     private static final int VANILLA_RAID_OMEN_LEVEL = 2;
     private static final int INVULNERABLE_TICKS = 20;
 
-    private static final Component TITLE_RAID = Component.text("<bold><gold>ʀᴀɪᴅ");
-    private static final Component TITLE_REMAINING_1 = Component.text("<bold><red>ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 1");
-    private static final Component TITLE_REMAINING_2 = Component.text("<bold><red>ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 2");
-    private static final Component TITLE_VICTORY = Component.text("<bold><green>ʀᴀɪᴅ - ᴠɪᴄᴛᴏʀʏ");
-    private static final Component TITLE_DEFEAT = Component.text("<bold><red>ʀᴀɪᴅ - ᴅᴇꜰᴇᴀᴛ");
+    private static final Component TITLE_RAID = ChatColorUtil.parse("<bold><gold>ʀᴀɪᴅ");
+    private static final Component TITLE_REMAINING_1 = ChatColorUtil.parse("<bold><red>ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 1");
+    private static final Component TITLE_REMAINING_2 = ChatColorUtil.parse("<bold><red>ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 2");
+    private static final Component TITLE_SECRET_RAID = ChatColorUtil.parse("<bold><blue>ʀᴀɪᴅ");
+    private static final Component TITLE_SECRET_REMAINING_1 = ChatColorUtil.parse("<bold><blue>ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 1");
+    private static final Component TITLE_SECRET_REMAINING_2 = ChatColorUtil.parse("<bold><blue>ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 2");
+    private static final Component TITLE_VICTORY = ChatColorUtil.parse("<bold><green>ʀᴀɪᴅ - ᴠɪᴄᴛᴏʀʏ");
+    private static final Component TITLE_DEFEAT = ChatColorUtil.parse("<bold><red>ʀᴀɪᴅ - ᴅᴇꜰᴇᴀᴛ");
 
     private static final PotionEffect GLOW_EFFECT = new PotionEffect(PotionEffectType.GLOWING, 35, 0, false, false);
     private static final PotionEffect SPAWN_PROTECTION = new PotionEffect(
@@ -386,19 +389,20 @@ public class LargeRaid {
     void updateRaidBossBar(boolean syncViewers) {
         if (currentNMSRaid == null || currentNMSRaid.isEmpty()) return;
 
-        BossBar.Color desiredColor = shouldSpawnArchIllager() ? BossBar.Color.BLUE : BossBar.Color.RED;
+        boolean secretWave = shouldSpawnArchIllager();
+        BossBar.Color desiredColor = secretWave ? BossBar.Color.BLUE : BossBar.Color.RED;
         if (desiredColor != lastBarColor) {
             lastBarColor = desiredColor;
             raidBossBar.color(desiredColor);
         }
 
-        Component desiredTitle = TITLE_RAID;
+        Component desiredTitle = secretWave ? TITLE_SECRET_RAID : TITLE_RAID;
         if (firstWaveSpawned()) {
             int alive = getTotalRaidersAlive();
             if (alive == 1) {
-                desiredTitle = TITLE_REMAINING_1;
+                desiredTitle = secretWave ? TITLE_SECRET_REMAINING_1 : TITLE_REMAINING_1;
             } else if (alive == 2) {
-                desiredTitle = TITLE_REMAINING_2;
+                desiredTitle = secretWave ? TITLE_SECRET_REMAINING_2 : TITLE_REMAINING_2;
             }
         }
         if (desiredTitle != lastBarTitle) {
