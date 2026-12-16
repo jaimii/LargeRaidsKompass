@@ -104,7 +104,7 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
     private static final int FANG_FIRE_TICKS = 100;
     private static final int DEATH_XP_POINTS = getXpForLevel(100);
     private static final Component ARCH_ILLAGER_NAME = ChatColorUtil.parse("<blue><bold>ᴀʀᴄʜ-ɪʟʟᴀɢᴇʀ");
-    private static final Component JUGGERNAUT_NAME = ChatColorUtil.parse("<blue>ᴊᴜɢɢᴇʀɴᴀᴜᴛ <dark_blue>ʀᴀᴠᴀɢᴇʀ");
+    private static final Component JUGGERNAUT_NAME = ChatColorUtil.parse("<blue><bold>ᴊᴜɢɢᴇʀɴᴀᴜᴛ <dark_blue>ʀᴀᴠᴀɢᴇʀ");
 
     private final LargeRaids plugin;
     private final NamespacedKey archKey;

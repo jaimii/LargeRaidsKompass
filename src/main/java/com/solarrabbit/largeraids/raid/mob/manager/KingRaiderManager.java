@@ -64,8 +64,8 @@ public class KingRaiderManager implements BossRaiderManager, Listener {
     private static final EntityType RIDER_TYPE = EntityType.EVOKER;
     private static final int KING_DEATH_XP = getXpForLevel(50);
     private static final int RAVAGER_DEATH_XP = getXpForLevel(100);
-    private static final Component JUGGERNAUT_NAME = ChatColorUtil.parse("<red>ᴊᴜɢɢᴇʀɴᴀᴜᴛ <dark_purple>ʀᴀᴠᴀɢᴇʀ");
-    private static final Component KING_NAME = ChatColorUtil.parse("<red>ʀᴀɪᴅ <dark_purple>ᴄᴀᴘᴛᴀɪɴ");
+    private static final Component JUGGERNAUT_NAME = ChatColorUtil.parse("<red><bold>ᴊᴜɢɢᴇʀɴᴀᴜᴛ <dark_purple>ʀᴀᴠᴀɢᴇʀ");
+    private static final Component KING_NAME = ChatColorUtil.parse("<red><bold>ʀᴀɪᴅ <dark_purple>ᴄᴀᴘᴛᴀɪɴ");
     private final LargeRaids plugin;
     private final NamespacedKey juggernautKey;
     private final NamespacedKey thresholdKey;

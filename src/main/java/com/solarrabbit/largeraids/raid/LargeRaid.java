@@ -90,11 +90,11 @@ public class LargeRaid {
     private static final int VANILLA_RAID_OMEN_LEVEL = 2;
     private static final int INVULNERABLE_TICKS = 20;
 
-    private static final Component TITLE_RAID = Component.text("ʀᴀɪᴅ");
-    private static final Component TITLE_REMAINING_1 = Component.text("ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 1");
-    private static final Component TITLE_REMAINING_2 = Component.text("ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 2");
-    private static final Component TITLE_VICTORY = Component.text("ʀᴀɪᴅ - ᴠɪᴄᴛᴏʀʏ");
-    private static final Component TITLE_DEFEAT = Component.text("ʀᴀɪᴅ - ᴅᴇꜰᴇᴀᴛ");
+    private static final Component TITLE_RAID = Component.text("<bold><gold>ʀᴀɪᴅ");
+    private static final Component TITLE_REMAINING_1 = Component.text("<bold><red>ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 1");
+    private static final Component TITLE_REMAINING_2 = Component.text("<bold><red>ʀᴀɪᴅ - ʀᴀɪᴅᴇʀꜱ ʀᴇᴍᴀɪɴɪɴɢ: 2");
+    private static final Component TITLE_VICTORY = Component.text("<bold><green>ʀᴀɪᴅ - ᴠɪᴄᴛᴏʀʏ");
+    private static final Component TITLE_DEFEAT = Component.text("<bold><red>ʀᴀɪᴅ - ᴅᴇꜰᴇᴀᴛ");
 
     private static final PotionEffect GLOW_EFFECT = new PotionEffect(PotionEffectType.GLOWING, 35, 0, false, false);
     private static final PotionEffect SPAWN_PROTECTION = new PotionEffect(
