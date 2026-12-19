@@ -112,6 +112,7 @@ public class LargeRaid {
     private final RewardsConfig rewardsConfig;
     private final int maxTotalWaves;
     private final Location startLoc;
+    private final Location scratchLoc;
     private final Map<UUID, Integer> playerKills;
     private final Map<UUID, Double> playerDamage;
     private final Map<UUID, Location> waveRaiderLocations;
@@ -147,6 +148,7 @@ public class LargeRaid {
         this.raidConfig = raidConfig;
         this.rewardsConfig = rewardsConfig;
         this.startLoc = location;
+        this.scratchLoc = new Location(null, 0, 0, 0);
         this.maxTotalWaves = raidConfig.getMaximumWaves();
         this.currentWave = 1;
         this.playerKills = new HashMap<>();
@@ -387,6 +389,10 @@ public class LargeRaid {
     // --- Optimized Small Caps Raid BossBar ---
 
     void updateRaidBossBar(boolean syncViewers) {
+        updateRaidBossBar(syncViewers, getTotalRaidersAlive());
+    }
+
+    void updateRaidBossBar(boolean syncViewers, int raidersAlive) {
         if (currentNMSRaid == null || currentNMSRaid.isEmpty()) return;
 
         boolean secretWave = shouldSpawnArchIllager();
@@ -398,10 +404,9 @@ public class LargeRaid {
 
         Component desiredTitle = secretWave ? TITLE_SECRET_RAID : TITLE_RAID;
         if (firstWaveSpawned()) {
-            int alive = getTotalRaidersAlive();
-            if (alive == 1) {
+            if (raidersAlive == 1) {
                 desiredTitle = secretWave ? TITLE_SECRET_REMAINING_1 : TITLE_REMAINING_1;
-            } else if (alive == 2) {
+            } else if (raidersAlive == 2) {
                 desiredTitle = secretWave ? TITLE_SECRET_REMAINING_2 : TITLE_REMAINING_2;
             }
         }
@@ -426,22 +431,38 @@ public class LargeRaid {
         World world = center.getWorld();
         if (world == null) return;
 
+        double cx = center.getX();
+        double cy = center.getY();
+        double cz = center.getZ();
+
         // Remove players who logged out, changed worlds, or walked out of radius
         if (!barViewers.isEmpty()) {
             Iterator<Player> itr = barViewers.iterator();
             while (itr.hasNext()) {
                 Player viewer = itr.next();
-                if (!viewer.isOnline() || !world.equals(viewer.getWorld())
-                        || viewer.getLocation().distanceSquared(center) > RADIUS_SQ) {
+                if (!viewer.isOnline() || !world.equals(viewer.getWorld())) {
+                    viewer.hideBossBar(raidBossBar);
+                    itr.remove();
+                    continue;
+                }
+                viewer.getLocation(scratchLoc);
+                double dx = scratchLoc.getX() - cx;
+                double dy = scratchLoc.getY() - cy;
+                double dz = scratchLoc.getZ() - cz;
+                if (dx * dx + dy * dy + dz * dz > RADIUS_SQ) {
                     viewer.hideBossBar(raidBossBar);
                     itr.remove();
                 }
             }
         }
 
-        // Add any players in the world who entered the radius (zero intermediate allocations)
+        // Add any players in the world who entered the radius (zero allocations)
         for (Player player : world.getPlayers()) {
-            if (player.getLocation().distanceSquared(center) <= RADIUS_SQ) {
+            player.getLocation(scratchLoc);
+            double dx = scratchLoc.getX() - cx;
+            double dy = scratchLoc.getY() - cy;
+            double dz = scratchLoc.getZ() - cz;
+            if (dx * dx + dy * dy + dz * dz <= RADIUS_SQ) {
                 if (barViewers.add(player)) {
                     player.showBossBar(raidBossBar);
                 }
@@ -459,6 +480,14 @@ public class LargeRaid {
         barViewers.clear();
     }
 
+    // --- Vanilla Raid Keep-Alive (Prevents AFK Eviction & 40-Min Timeout) ---
+
+    void keepAlive() {
+        if (currentNMSRaid != null && !currentNMSRaid.isEmpty()) {
+            currentNMSRaid.keepAlive();
+        }
+    }
+
     // --- Pillager Raid-Radius Containment ---
 
     void scanNearbyPillagers() {
@@ -474,11 +503,14 @@ public class LargeRaid {
             }
         }
 
+        double cx = center.getX();
+        double cz = center.getZ();
         for (Pillager pillager : world.getNearbyEntitiesByType(
                 Pillager.class, center, PILLAGER_HARD_BOUND, 64.0, PILLAGER_HARD_BOUND)) {
             if (!pillager.isDead() && pillager.isValid()) {
-                double dx = pillager.getLocation().getX() - center.getX();
-                double dz = pillager.getLocation().getZ() - center.getZ();
+                pillager.getLocation(scratchLoc);
+                double dx = scratchLoc.getX() - cx;
+                double dz = scratchLoc.getZ() - cz;
                 if (dx * dx + dz * dz <= PILLAGER_HARD_BOUND_SQ) {
                     boundedPillagers.add(pillager);
                 }
@@ -486,11 +518,15 @@ public class LargeRaid {
         }
     }
 
-    void enforcePillagerBounds() {
+    void enforcePillagerBounds(boolean allowRepath) {
         if (boundedPillagers.isEmpty()) return;
         Location center = getCenter();
         World world = center.getWorld();
         if (world == null) return;
+
+        double cx = center.getX();
+        double cy = center.getY();
+        double cz = center.getZ();
 
         Iterator<Pillager> itr = boundedPillagers.iterator();
         while (itr.hasNext()) {
@@ -502,49 +538,55 @@ public class LargeRaid {
 
             Entity vehicle = pillager.getVehicle();
             LivingEntity mover = (vehicle instanceof LivingEntity lv && !lv.isDead() && lv.isValid()) ? lv : pillager;
-            Location moverLoc = mover.getLocation();
+            mover.getLocation(scratchLoc);
+            double mx = scratchLoc.getX();
+            double mz = scratchLoc.getZ();
+            float yaw = scratchLoc.getYaw();
+            float pitch = scratchLoc.getPitch();
 
-            double dx = moverLoc.getX() - center.getX();
-            double dz = moverLoc.getZ() - center.getZ();
+            double dx = mx - cx;
+            double dz = mz - cz;
             double distSq = dx * dx + dz * dz;
 
             if (distSq > PILLAGER_HARD_BOUND_SQ) {
-                double dist = Math.sqrt(distSq);
-                double nx = dx / dist;
-                double nz = dz / dist;
-                double targetX = center.getX() + nx * 96.0;
-                double targetZ = center.getZ() + nz * 96.0;
-                int groundY = world.getHighestBlockYAt(
-                        (int) Math.floor(targetX), (int) Math.floor(targetZ), HeightMap.MOTION_BLOCKING_NO_LEAVES);
+                double invDist = 1.0 / Math.sqrt(distSq);
+                double nx = dx * invDist;
+                double nz = dz * invDist;
+                double targetX = cx + nx * 96.0;
+                double targetZ = cz + nz * 96.0;
+                int tx = (int) Math.floor(targetX);
+                int tz = (int) Math.floor(targetZ);
+                double targetY = world.isChunkLoaded(tx >> 4, tz >> 4)
+                        ? world.getHighestBlockYAt(tx, tz, HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1.0
+                        : cy;
 
-                Location safeLoc = new Location(world, targetX, groundY + 1.0, targetZ, moverLoc.getYaw(), moverLoc.getPitch());
-                mover.teleport(safeLoc);
+                mover.teleport(new Location(world, targetX, targetY, targetZ, yaw, pitch));
                 mover.setVelocity(new Vector(-nx * 0.35, 0.1, -nz * 0.35));
                 if (mover instanceof Mob mob) {
                     mob.getPathfinder().moveTo(center, 1.15);
                 }
             } else if (distSq > PILLAGER_SOFT_BOUND_SQ) {
-                double dist = Math.sqrt(distSq);
-                double nx = dx / dist;
-                double nz = dz / dist;
+                double invDist = 1.0 / Math.sqrt(distSq);
+                double nx = dx * invDist;
+                double nz = dz * invDist;
 
                 Vector vel = mover.getVelocity();
                 double outwardDot = vel.getX() * nx + vel.getZ() * nz;
                 if (outwardDot > 0) {
-                    mover.setVelocity(new Vector(
-                            vel.getX() - outwardDot * nx - nx * 0.15,
-                            vel.getY(),
-                            vel.getZ() - outwardDot * nz - nz * 0.15
-                    ));
+                    vel.setX(vel.getX() - outwardDot * nx - nx * 0.15);
+                    vel.setZ(vel.getZ() - outwardDot * nz - nz * 0.15);
+                    mover.setVelocity(vel);
                 }
 
-                double inwardX = center.getX() + nx * 76.0;
-                double inwardZ = center.getZ() + nz * 76.0;
-                int groundY = world.getHighestBlockYAt(
-                        (int) Math.floor(inwardX), (int) Math.floor(inwardZ), HeightMap.MOTION_BLOCKING_NO_LEAVES);
-                Location inwardLoc = new Location(world, inwardX, groundY + 1.0, inwardZ);
-                if (mover instanceof Mob mob) {
-                    mob.getPathfinder().moveTo(inwardLoc, 1.15);
+                if (mover instanceof Mob mob && (allowRepath || !mob.getPathfinder().hasPath())) {
+                    double inwardX = cx + nx * 76.0;
+                    double inwardZ = cz + nz * 76.0;
+                    int ix = (int) Math.floor(inwardX);
+                    int iz = (int) Math.floor(inwardZ);
+                    if (world.isChunkLoaded(ix >> 4, iz >> 4)) {
+                        int groundY = world.getHighestBlockYAt(ix, iz, HeightMap.MOTION_BLOCKING_NO_LEAVES);
+                        mob.getPathfinder().moveTo(new Location(world, inwardX, groundY + 1.0, inwardZ), 1.15);
+                    }
                 }
             }
         }
@@ -744,10 +786,17 @@ public class LargeRaid {
         World world = center.getWorld();
         if (world == null) return new HashSet<>();
 
+        double cx = center.getX();
+        double cy = center.getY();
+        double cz = center.getZ();
         List<Player> worldPlayers = world.getPlayers();
         Set<Player> set = new HashSet<>(worldPlayers.size());
         for (Player player : worldPlayers) {
-            if (player.getLocation().distanceSquared(center) <= RADIUS_SQ) {
+            player.getLocation(scratchLoc);
+            double dx = scratchLoc.getX() - cx;
+            double dy = scratchLoc.getY() - cy;
+            double dz = scratchLoc.getZ() - cz;
+            if (dx * dx + dy * dy + dz * dz <= RADIUS_SQ) {
                 set.add(player);
             }
         }

@@ -28,6 +28,8 @@ public interface AbstractRaidWrapper {
 
     float getBossBarProgress();
 
+    void keepAlive();
+
     void joinRaid(int i, AbstractRaiderWrapper raider, @Nullable AbstractBlockPositionWrapper blockPosition,
                   boolean flag);
 

@@ -5,8 +5,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -69,6 +71,7 @@ public class RaidManager implements Listener {
 
     public final Set<LargeRaid> currentRaids = new HashSet<>();
     public final Set<AbstractRaidWrapper> outlinedRaids = new HashSet<>();
+    private final List<LargeRaid> tickSnapshot = new ArrayList<>();
     private final LargeRaids plugin;
     private final Object saveLock = new Object();
 
@@ -330,33 +333,43 @@ public class RaidManager implements Listener {
         boolean checkBounds = (tickCounter % 5 == 0);
         boolean syncBarViewers = (tickCounter % 10 == 0);
         boolean refreshGlow = (tickCounter % 20 == 0);
+        boolean scanPillagers = (tickCounter % 60 == 0);
+        boolean keepAlive = (tickCounter % 100 == 0);
 
         if (!currentRaids.isEmpty()) {
-            for (LargeRaid largeRaid : new HashSet<>(currentRaids)) {
+            tickSnapshot.clear();
+            tickSnapshot.addAll(currentRaids);
+            for (int i = 0, size = tickSnapshot.size(); i < size; i++) {
+                LargeRaid largeRaid = tickSnapshot.get(i);
                 if (largeRaid.isPendingRestore()) {
                     largeRaid.tickRestoreCheck();
                     continue;
                 }
-                if (largeRaid.isActive() && largeRaid.getTotalRaidersAlive() == 0 && largeRaid.firstWaveSpawned()
+                int raidersAlive = largeRaid.getTotalRaidersAlive();
+                if (largeRaid.isActive() && raidersAlive == 0 && largeRaid.firstWaveSpawned()
                         && !largeRaid.isLastWave()) {
                     setIdle();
                     largeRaid.triggerNextWave();
                     setActive();
                 } else {
                     if (updateBossBar) {
-                        largeRaid.updateRaidBossBar(syncBarViewers);
+                        largeRaid.updateRaidBossBar(syncBarViewers, raidersAlive);
                     }
-                    if (refreshGlow) {
+                    if (keepAlive) {
+                        largeRaid.keepAlive();
+                    }
+                    if (scanPillagers) {
                         largeRaid.scanNearbyPillagers();
-                        if (largeRaid.areRaidersOutlined()) {
-                            largeRaid.applyGlowing();
-                        }
+                    }
+                    if (refreshGlow && largeRaid.areRaidersOutlined()) {
+                        largeRaid.applyGlowing();
                     }
                     if (checkBounds) {
-                        largeRaid.enforcePillagerBounds();
+                        largeRaid.enforcePillagerBounds(refreshGlow);
                     }
                 }
             }
+            tickSnapshot.clear();
         }
 
         if (refreshGlow && !outlinedRaids.isEmpty()) {

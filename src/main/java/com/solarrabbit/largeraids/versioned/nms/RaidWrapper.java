@@ -3,6 +3,7 @@ package com.solarrabbit.largeraids.versioned.nms;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.Collections;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -15,34 +16,48 @@ import com.solarrabbit.largeraids.nms.AbstractRaiderWrapper;
 import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.raid.Raid;
+import net.minecraft.world.entity.raid.Raider;
 
 public class RaidWrapper implements AbstractRaidWrapper {
     private static final VarHandle GROUPS_SPAWNED_HANDLE;
     private static final VarHandle RAID_EVENT_HANDLE;
+    private static final VarHandle TICKS_ACTIVE_HANDLE;
+    private static final VarHandle GROUP_RAIDER_MAP_HANDLE;
 
     static {
         VarHandle groupsHandle = null;
         VarHandle eventHandle = null;
+        VarHandle ticksActiveHandle = null;
+        VarHandle groupRaiderMapHandle = null;
         try {
             MethodHandles.Lookup privateLookup = MethodHandles.privateLookupIn(Raid.class, MethodHandles.lookup());
             groupsHandle = privateLookup.findVarHandle(Raid.class, "groupsSpawned", int.class);
             eventHandle = privateLookup.findVarHandle(Raid.class, "raidEvent", ServerBossEvent.class);
+            ticksActiveHandle = privateLookup.findVarHandle(Raid.class, "ticksActive", long.class);
+            groupRaiderMapHandle = privateLookup.findVarHandle(Raid.class, "groupRaiderMap", Map.class);
         } catch (ReflectiveOperationException e) {
             e.printStackTrace();
         }
         GROUPS_SPAWNED_HANDLE = groupsHandle;
         RAID_EVENT_HANDLE = eventHandle;
+        TICKS_ACTIVE_HANDLE = ticksActiveHandle;
+        GROUP_RAIDER_MAP_HANDLE = groupRaiderMapHandle;
     }
 
     final Raid raid;
     final ServerLevel server;
     private final ServerBossEvent raidEvent;
+    private final Map<Integer, Set<Raider>> groupRaiderMap;
 
+    @SuppressWarnings("unchecked")
     RaidWrapper(Raid raid, ServerLevel server) {
         this.raid = raid;
         this.server = server;
         this.raidEvent = (raid != null && RAID_EVENT_HANDLE != null)
                 ? (ServerBossEvent) RAID_EVENT_HANDLE.get(raid)
+                : null;
+        this.groupRaiderMap = (raid != null && GROUP_RAIDER_MAP_HANDLE != null)
+                ? (Map<Integer, Set<Raider>>) GROUP_RAIDER_MAP_HANDLE.get(raid)
                 : null;
     }
 
@@ -93,6 +108,13 @@ public class RaidWrapper implements AbstractRaidWrapper {
 
     @Override
     public int getTotalRaidersAlive() {
+        if (this.groupRaiderMap != null) {
+            int total = 0;
+            for (Set<Raider> set : this.groupRaiderMap.values()) {
+                total += set.size();
+            }
+            return total;
+        }
         return this.raid == null ? 0 : this.raid.getTotalRaidersAlive();
     }
 
@@ -106,6 +128,24 @@ public class RaidWrapper implements AbstractRaidWrapper {
     @Override
     public float getBossBarProgress() {
         return this.raidEvent == null ? 1.0f : this.raidEvent.getProgress();
+    }
+
+    @Override
+    public void keepAlive() {
+        if (this.raid == null) return;
+        if (TICKS_ACTIVE_HANDLE != null) {
+            TICKS_ACTIVE_HANDLE.set(this.raid, 0L);
+        }
+        if (this.groupRaiderMap != null && !this.groupRaiderMap.isEmpty()) {
+            for (Set<Raider> set : this.groupRaiderMap.values()) {
+                for (Raider raider : set) {
+                    if (raider != null) {
+                        raider.setNoActionTime(0);
+                        raider.setTicksOutsideRaid(0);
+                    }
+                }
+            }
+        }
     }
 
     @Override
