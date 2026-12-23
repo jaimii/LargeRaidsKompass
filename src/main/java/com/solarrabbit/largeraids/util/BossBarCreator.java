@@ -14,6 +14,9 @@ import com.solarrabbit.largeraids.nms.AbstractRaidWrapper;
 import com.solarrabbit.largeraids.raid.LargeRaid;
 import com.solarrabbit.largeraids.raid.RaidManager;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.attribute.Attribute;
@@ -51,9 +54,18 @@ public class BossBarCreator implements Listener {
             existing.setColor(color);
             return existing;
         }
-        BossBar bar = Bukkit.createBossBar(boss.getName(), color, BarStyle.SEGMENTED_10, BarFlag.DARKEN_SKY);
+        String title = getBossBarTitle(boss);
+        BossBar bar = Bukkit.createBossBar(title, color, BarStyle.SEGMENTED_10, BarFlag.DARKEN_SKY);
         registerEntity(boss, bar);
         return bar;
+    }
+
+    private static String getBossBarTitle(Raider boss) {
+        Component customName = boss.customName();
+        if (customName != null) {
+            return LegacyComponentSerializer.legacySection().serialize(customName);
+        }
+        return boss.getName();
     }
 
     public static void ensureRaidBossBar(Raider boss) {
