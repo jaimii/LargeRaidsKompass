@@ -32,6 +32,7 @@ import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.block.Block;
 import org.bukkit.block.banner.Pattern;
 import org.bukkit.block.banner.PatternType;
@@ -94,7 +95,8 @@ import java.util.concurrent.ThreadLocalRandom;
 
 public class ArchIllagerManager implements BossRaiderManager, Listener {
     private static final double PHASE_MAX_HEALTH = 500.0;
-    private static final double BASE_MOVEMENT_SPEED = 0.32;
+    private static final double BASE_MOVEMENT_SPEED = 0.35; // Matches Vindicator base movement speed
+    private static final double MELEE_CHASE_SPEED = 1.0;    // Matches Vindicator melee chase multiplier
     private static final double PHASE_2_FANG_DAMAGE = 4.0;   // 2 hearts (ignores armor)
     private static final double PHASE_3_4_FANG_DAMAGE = 8.0; // 4 hearts (ignores armor)
     private static final double PHASE_3_EXPLOSION_DAMAGE = 5.0;  // First transition armor-ignoring damage
@@ -104,7 +106,7 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
     private static final int FANG_FIRE_TICKS = 100;
     private static final int DEATH_XP_POINTS = getXpForLevel(100);
     private static final Component ARCH_ILLAGER_NAME = ChatColorUtil.parse("<blue><bold>ᴀʀᴄʜ-ɪʟʟᴀɢᴇʀ");
-    private static final Component JUGGERNAUT_NAME = ChatColorUtil.parse("<blue><bold>ᴊᴜɢɢᴇʀɴᴀᴜᴛ <dark_blue>ʀᴀᴠᴀɢᴇʀ");
+    private static final Component JUGGERNAUT_NAME = ChatColorUtil.parse("<bold><blue>ᴊᴜɢɢᴇʀɴᴀᴜᴛ <dark_blue>ʀᴀᴠᴀɢᴇʀ");
 
     private final LargeRaids plugin;
     private final NamespacedKey archKey;
@@ -120,6 +122,8 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
     private final NamespacedKey juggernautKey;
     private final NamespacedKey juggernautThresholdKey;
     private final NamespacedKey memberKey;
+    private final NamespacedKey splitFreezeKey;
+    private final AttributeModifier splitFreezeModifier;
     private final ItemStack bannerTemplate;
     private final ItemStack flameBowTemplate;
     private final ItemStack axeTemplate;
@@ -153,6 +157,9 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
         this.juggernautKey = new NamespacedKey(plugin, "juggernaut");
         this.juggernautThresholdKey = new NamespacedKey(plugin, "juggernaut_next_trigger");
         this.memberKey = new NamespacedKey(plugin, LargeRaid.RAID_MEMBER_KEY);
+        this.splitFreezeKey = new NamespacedKey(plugin, "arch_illager_split_freeze");
+        this.splitFreezeModifier = new AttributeModifier(
+                splitFreezeKey, -1.0, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
         this.bannerTemplate = createArchIllagerBanner();
 
         this.flameBowTemplate = new ItemStack(Material.BOW);
@@ -244,11 +251,13 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
 
     public void restoreArchIllager(Illusioner arch) {
         if (arch == null || arch.isDead() || !arch.isValid() || isClone(arch)) return;
+        ((CraftMob) arch).getHandle().setPersistenceRequired();
         activeArchIllagers.remove(arch);
         activeArchIllagers.add(arch);
         arch.setGravity(true);
         arch.setAI(true);
         arch.setSpell(Spellcaster.Spell.NONE);
+        unfreezeSplitMovement(arch);
         AttributeInstance speedAttr = arch.getAttribute(Attribute.MOVEMENT_SPEED);
         if (speedAttr != null) {
             speedAttr.setBaseValue(BASE_MOVEMENT_SPEED);
@@ -317,43 +326,52 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
             return;
         }
 
-        if (phase == 4) {
-            leaveSculkTrail(arch.getLocation(), 1);
-        }
-
-        LivingEntity target = findTarget(arch);
-        if (target == null) return;
-        arch.setTarget(target);
-
         List<Illusioner> clones = activeClones.get(arch);
         if (clones != null) {
             clones.removeIf(c -> c == null || c.isDead() || !c.isValid());
             if (clones.isEmpty()) {
                 activeClones.remove(arch);
+                unfreezeSplitMovement(arch);
                 clones = null;
             }
         }
 
+        LivingEntity target = findTarget(arch);
+
         if (clones != null && !clones.isEmpty()) {
             arch.setGlowing(false);
             arch.removePotionEffect(PotionEffectType.GLOWING);
+            holdStill(arch, target);
             for (Illusioner clone : clones) {
                 clone.setGlowing(true);
-                clone.setTarget(target);
+                if (target != null) {
+                    clone.setTarget(target);
+                }
+                holdStill(clone, target);
             }
 
-            long lastLine = lastCloneLineCast.getOrDefault(arch, 0L);
-            if (now - lastLine >= 1800L) {
-                lastCloneLineCast.put(arch, now);
-                playSpellCastAnimation(arch, Spellcaster.Spell.FANGS, 25);
-                castStraightLineFangs(arch, target.getLocation(), phase);
-                for (Illusioner clone : clones) {
-                    playSpellCastAnimation(clone, Spellcaster.Spell.FANGS, 25);
-                    castStraightLineFangs(clone, target.getLocation(), phase);
+            if (target != null) {
+                arch.setTarget(target);
+                long lastLine = lastCloneLineCast.getOrDefault(arch, 0L);
+                if (now - lastLine >= 1800L) {
+                    lastCloneLineCast.put(arch, now);
+                    playSpellCastAnimation(arch, Spellcaster.Spell.FANGS, 25);
+                    castStraightLineFangs(arch, target.getLocation(), phase);
+                    for (Illusioner clone : clones) {
+                        playSpellCastAnimation(clone, Spellcaster.Spell.FANGS, 25);
+                        castStraightLineFangs(clone, target.getLocation(), phase);
+                    }
                 }
             }
             return;
         }
+
+        if (phase == 4) {
+            leaveSculkTrail(arch.getLocation(), 1);
+        }
+
+        if (target == null) return;
+        arch.setTarget(target);
 
         if (Boolean.TRUE.equals(castingSonicBlast.get(arch))) {
             return;
@@ -382,7 +400,7 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
             return;
         }
 
-        moveTowardsTarget(arch, target.getLocation(), phase == 4 ? 0.98 : 0.90);
+        moveTowardsTarget(arch, target.getLocation(), MELEE_CHASE_SPEED);
         double distSq = arch.getLocation().distanceSquared(target.getLocation());
         if (distSq <= 9.0) {
             long lastHit = lastMeleeAttack.getOrDefault(arch, 0L);
@@ -391,6 +409,39 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
                 arch.swingMainHand();
                 target.damage(phase == 4 ? 12.0 : 9.0, arch);
             }
+        }
+    }
+
+    private void freezeSplitMovement(Illusioner illusioner) {
+        if (illusioner == null) return;
+        illusioner.getPathfinder().stopPathfinding();
+        AttributeInstance speedAttr = illusioner.getAttribute(Attribute.MOVEMENT_SPEED);
+        if (speedAttr != null) {
+            speedAttr.removeModifier(splitFreezeKey);
+            speedAttr.addModifier(splitFreezeModifier);
+        }
+        Vector vel = illusioner.getVelocity();
+        if (vel.getX() != 0.0 || vel.getZ() != 0.0) {
+            illusioner.setVelocity(vel.setX(0.0).setZ(0.0));
+        }
+    }
+
+    private void unfreezeSplitMovement(Illusioner illusioner) {
+        if (illusioner == null) return;
+        AttributeInstance speedAttr = illusioner.getAttribute(Attribute.MOVEMENT_SPEED);
+        if (speedAttr != null) {
+            speedAttr.removeModifier(splitFreezeKey);
+        }
+    }
+
+    private void holdStill(Illusioner illusioner, LivingEntity target) {
+        illusioner.getPathfinder().stopPathfinding();
+        Vector vel = illusioner.getVelocity();
+        if (vel.getX() != 0.0 || vel.getZ() != 0.0) {
+            illusioner.setVelocity(vel.setX(0.0).setZ(0.0));
+        }
+        if (target != null && target.isValid() && !target.isDead()) {
+            illusioner.lookAt(target);
         }
     }
 
@@ -785,6 +836,7 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
                 arch.teleport(pos);
                 arch.setGlowing(false);
                 arch.removePotionEffect(PotionEffectType.GLOWING);
+                freezeSplitMovement(arch);
                 playSpellCastAnimation(arch, Spellcaster.Spell.BLINDNESS, 30);
                 world.spawnParticle(Particle.CLOUD, pos.clone().add(0, 1, 0), 15, 0.3, 0.5, 0.3, 0.05);
             } else {
@@ -803,6 +855,7 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
                 }
 
                 removeVanillaIllusionerSpells(clone, true);
+                freezeSplitMovement(clone);
                 playSpellCastAnimation(clone, Spellcaster.Spell.BLINDNESS, 30);
                 PersistentDataContainer clonePdc = clone.getPersistentDataContainer();
                 clonePdc.set(cloneKey, PersistentDataType.BYTE, (byte) 1);
@@ -824,6 +877,7 @@ public class ArchIllagerManager implements BossRaiderManager, Listener {
     }
 
     private void clearClones(Illusioner arch, boolean withSmoke) {
+        unfreezeSplitMovement(arch);
         List<Illusioner> clones = activeClones.remove(arch);
         if (clones != null) {
             for (Illusioner clone : clones) {

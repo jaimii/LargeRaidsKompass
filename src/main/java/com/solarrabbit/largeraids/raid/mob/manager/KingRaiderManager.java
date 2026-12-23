@@ -3,6 +3,7 @@ package com.solarrabbit.largeraids.raid.mob.manager;
 import com.solarrabbit.largeraids.LargeRaids;
 import com.solarrabbit.largeraids.config.custommobs.CustomMobsConfig;
 import com.solarrabbit.largeraids.raid.mob.KingRaider;
+import com.solarrabbit.largeraids.util.BossBarCreator;
 import com.solarrabbit.largeraids.util.ChatColorUtil;
 import com.solarrabbit.largeraids.util.VersionUtil;
 
@@ -24,7 +25,9 @@ import org.bukkit.Sound;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.banner.Pattern;
 import org.bukkit.block.banner.PatternType;
+import org.bukkit.boss.BarColor;
 import org.bukkit.boss.BossBar;
+import org.bukkit.craftbukkit.entity.CraftMob;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
 import org.bukkit.enchantments.Enchantment;
@@ -45,6 +48,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
 import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.entity.EntityDismountEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
@@ -59,20 +63,25 @@ import org.bukkit.util.Vector;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
+import java.util.WeakHashMap;
 
 public class KingRaiderManager implements BossRaiderManager, Listener {
     private static final EntityType RIDER_TYPE = EntityType.EVOKER;
     private static final int KING_DEATH_XP = getXpForLevel(50);
     private static final int RAVAGER_DEATH_XP = getXpForLevel(100);
-    private static final Component JUGGERNAUT_NAME = ChatColorUtil.parse("<red><bold>ᴊᴜɢɢᴇʀɴᴀᴜᴛ <dark_purple>ʀᴀᴠᴀɢᴇʀ");
-    private static final Component KING_NAME = ChatColorUtil.parse("<red><bold>ʀᴀɪᴅ <dark_purple>ᴄᴀᴘᴛᴀɪɴ");
+    private static final Component JUGGERNAUT_NAME = ChatColorUtil.parse("<bold><red>ᴊᴜɢɢᴇʀɴᴀᴜᴛ <dark_purple>ʀᴀᴠᴀɢᴇʀ");
+    private static final Component KING_NAME = ChatColorUtil.parse("<bold><red>ʀᴀɪᴅ <dark_purple>ᴄᴀᴘᴛᴀɪɴ");
+
     private final LargeRaids plugin;
     private final NamespacedKey juggernautKey;
     private final NamespacedKey thresholdKey;
     private final NamespacedKey kingKey;
     private final NamespacedKey kingFangsKey;
+    private final NamespacedKey ravagerUuidKey;
     private final ItemStack bannerTemplate;
     private final ItemStack vexSwordTemplate;
+    private final WeakHashMap<Spellcaster, Ravager> linkedRavagers = new WeakHashMap<>();
 
     private double ravagerHealth;
     private double ravagerDamage;
@@ -88,6 +97,7 @@ public class KingRaiderManager implements BossRaiderManager, Listener {
         this.thresholdKey = new NamespacedKey(plugin, "juggernaut_next_trigger");
         this.kingKey = new NamespacedKey(plugin, "juggernaut_king");
         this.kingFangsKey = new NamespacedKey(plugin, "juggernaut_king_fangs");
+        this.ravagerUuidKey = new NamespacedKey(plugin, "juggernaut_ravager_uuid");
         this.bannerTemplate = createDefaultBanner();
         this.vexSwordTemplate = createKingVexSword();
     }
@@ -110,6 +120,7 @@ public class KingRaiderManager implements BossRaiderManager, Listener {
         ravager.getAttribute(Attribute.MAX_HEALTH).setBaseValue(ravagerHealth);
         ravager.getAttribute(Attribute.ATTACK_DAMAGE).setBaseValue(ravagerDamage);
         ravager.setHealth(ravagerHealth);
+        ((CraftMob) ravager).getHandle().setPersistenceRequired();
 
         PersistentDataContainer ravagerPdc = ravager.getPersistentDataContainer();
         ravagerPdc.set(juggernautKey, PersistentDataType.BYTE, (byte) 0);
@@ -122,6 +133,7 @@ public class KingRaiderManager implements BossRaiderManager, Listener {
         Spellcaster rider = (Spellcaster) location.getWorld().spawnEntity(location, RIDER_TYPE);
         rider.getAttribute(Attribute.MAX_HEALTH).setBaseValue(evokerHealth);
         rider.setHealth(evokerHealth);
+        ((CraftMob) rider).getHandle().setPersistenceRequired();
 
         EntityEquipment equipment = rider.getEquipment();
         if (equipment != null) {
@@ -130,7 +142,9 @@ public class KingRaiderManager implements BossRaiderManager, Listener {
         }
 
         rider.setPatrolLeader(true);
-        rider.getPersistentDataContainer().set(kingKey, PersistentDataType.BYTE, (byte) 0);
+        PersistentDataContainer riderPdc = rider.getPersistentDataContainer();
+        riderPdc.set(kingKey, PersistentDataType.BYTE, (byte) 0);
+        riderPdc.set(ravagerUuidKey, PersistentDataType.STRING, ravager.getUniqueId().toString());
         rider.customName(KING_NAME);
 
         if (evokerRegenLevel >= 0) {
@@ -142,8 +156,52 @@ public class KingRaiderManager implements BossRaiderManager, Listener {
 
         EvokerGoalUtil.injectRaidFleeGoal(rider, location);
 
+        linkedRavagers.put(rider, ravager);
         ravager.addPassenger(rider);
         return new KingRaider(rider, ravager, bossBar);
+    }
+
+    public void restoreKing(Spellcaster king, Location raidCenter) {
+        if (king == null || king.isDead() || !king.isValid()) return;
+        ((CraftMob) king).getHandle().setPersistenceRequired();
+        EvokerGoalUtil.injectRaidFleeGoal(king, raidCenter);
+        BossBarCreator.ensureRaidBossBar(king, BarColor.RED);
+        Ravager linked = getLinkedRavager(king);
+        if (linked != null && !king.isInsideVehicle()) {
+            linked.addPassenger(king);
+        }
+    }
+
+    public void restoreJuggernaut(Ravager ravager, BarColor color) {
+        if (ravager == null || ravager.isDead() || !ravager.isValid()) return;
+        ((CraftMob) ravager).getHandle().setPersistenceRequired();
+        BossBarCreator.ensureRaidBossBar(ravager, color);
+    }
+
+    private Ravager getLinkedRavager(Spellcaster king) {
+        if (king.getVehicle() instanceof Ravager r && isJuggernaut(r)) {
+            linkedRavagers.put(king, r);
+            return r;
+        }
+        Ravager cached = linkedRavagers.get(king);
+        if (cached != null) {
+            if (!cached.isDead() && cached.isValid()) {
+                return cached;
+            }
+            linkedRavagers.remove(king);
+        }
+
+        String uuidStr = king.getPersistentDataContainer().get(ravagerUuidKey, PersistentDataType.STRING);
+        if (uuidStr != null) {
+            try {
+                Entity entity = king.getWorld().getEntity(UUID.fromString(uuidStr));
+                if (entity instanceof Ravager r && !r.isDead() && r.isValid() && isJuggernaut(r)) {
+                    linkedRavagers.put(king, r);
+                    return r;
+                }
+            } catch (IllegalArgumentException ignored) {}
+        }
+        return null;
     }
 
     @EventHandler
@@ -315,9 +373,38 @@ public class KingRaiderManager implements BossRaiderManager, Listener {
         if (evt.getEntityType() != RIDER_TYPE)
             return;
         Spellcaster king = (Spellcaster) evt.getEntity();
-        Entity vehicle = king.getVehicle();
-        if (isKing(king) && vehicle instanceof Ravager ravager && isJuggernaut(ravager))
+        if (!isKing(king))
+            return;
+        Ravager ravager = getLinkedRavager(king);
+        if (ravager != null && !ravager.isDead() && ravager.isValid()) {
             evt.setCancelled(true);
+            if (!king.isInsideVehicle()) {
+                ravager.addPassenger(king);
+            }
+        }
+    }
+
+    @EventHandler
+    private void onEntityDismount(EntityDismountEvent evt) {
+        if (!(evt.getEntity() instanceof Spellcaster king) || !isKing(king))
+            return;
+        if (!(evt.getDismounted() instanceof Ravager ravager) || !isJuggernaut(ravager))
+            return;
+
+        Ravager linked = getLinkedRavager(king);
+        if (linked != null && linked.getUniqueId().equals(ravager.getUniqueId())) {
+            if (king.isValid() && !king.isDead() && ravager.isValid() && !ravager.isDead()) {
+                if (evt.isCancellable()) {
+                    evt.setCancelled(true);
+                } else {
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        if (king.isValid() && !king.isDead() && ravager.isValid() && !ravager.isDead()) {
+                            ravager.addPassenger(king);
+                        }
+                    });
+                }
+            }
+        }
     }
 
     @EventHandler
@@ -325,6 +412,7 @@ public class KingRaiderManager implements BossRaiderManager, Listener {
         if (evt.getEntityType() == EntityType.EVOKER) {
             Spellcaster evoker = (Spellcaster) evt.getEntity();
             if (isKing(evoker)) {
+                linkedRavagers.remove(evoker);
                 evt.setDroppedExp(KING_DEATH_XP);
             }
         } else if (evt.getEntityType() == EntityType.RAVAGER) {

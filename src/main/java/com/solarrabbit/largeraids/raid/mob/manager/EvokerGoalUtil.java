@@ -8,8 +8,12 @@ import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 
 import org.bukkit.Location;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.craftbukkit.CraftWorld;
 import org.bukkit.craftbukkit.entity.CraftRaider;
+import org.bukkit.entity.Evoker;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Spellcaster;
 
 import java.lang.invoke.MethodHandle;
@@ -19,6 +23,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 public class EvokerGoalUtil {
+    public static final double EVOKER_MOVEMENT_SPEED = 0.375; // 25% slower than vanilla 0.5
     private static final MethodHandle GOAL_SELECTOR_GETTER;
 
     static {
@@ -41,7 +46,17 @@ public class EvokerGoalUtil {
         }
     }
 
+    public static void applyEvokerSpeed(LivingEntity entity) {
+        if (entity instanceof Evoker) {
+            AttributeInstance speedAttr = entity.getAttribute(Attribute.MOVEMENT_SPEED);
+            if (speedAttr != null) {
+                speedAttr.setBaseValue(EVOKER_MOVEMENT_SPEED);
+            }
+        }
+    }
+
     public static void injectRaidFleeGoal(Spellcaster evoker, Location raidCenter) {
+        applyEvokerSpeed(evoker);
         try {
             net.minecraft.world.entity.raid.Raider nmsEvoker = ((CraftRaider) evoker).getHandle();
             GoalSelector goalSelector = getGoalSelector(nmsEvoker);

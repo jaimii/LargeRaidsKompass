@@ -31,6 +31,7 @@ import com.solarrabbit.largeraids.raid.mob.VanillaRaider;
 import com.solarrabbit.largeraids.raid.mob.VanillaRiderRaider;
 import com.solarrabbit.largeraids.raid.mob.manager.AdjudicatorManager;
 import com.solarrabbit.largeraids.raid.mob.manager.ArchIllagerManager;
+import com.solarrabbit.largeraids.raid.mob.manager.EvokerGoalUtil;
 import com.solarrabbit.largeraids.raid.mob.manager.VanillaRaiderManager;
 import com.solarrabbit.largeraids.util.ChatColorUtil;
 import com.solarrabbit.largeraids.util.VersionUtil;
@@ -68,6 +69,7 @@ import org.bukkit.entity.Mob;
 import org.bukkit.entity.Pillager;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Raider;
+import org.bukkit.entity.Spellcaster;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BannerMeta;
@@ -81,7 +83,7 @@ public class LargeRaid {
     public static final String RAID_MEMBER_KEY = "largeraid_spawned";
     private static final int RADIUS = 144;
     private static final double RADIUS_SQ = RADIUS * RADIUS;
-    private static final double OUT_OF_BOUNDS_SQ = (RADIUS + 16) * (RADIUS + 16);
+    private static final double WAVE_SPAWN_MAX_DIST_SQ = 104.0 * 104.0;
     private static final double CENTER_GLITCH_SQ = 256.0;
     private static final double PILLAGER_SOFT_BOUND = 92.0;
     private static final double PILLAGER_SOFT_BOUND_SQ = PILLAGER_SOFT_BOUND * PILLAGER_SOFT_BOUND;
@@ -324,7 +326,7 @@ public class LargeRaid {
             }
 
             for (com.solarrabbit.largeraids.raid.mob.Raider entity : secretWaveMobs) {
-                registerSpawnedWaveEntity(entity, nmsRaid);
+                registerSpawnedWaveEntity(entity, nmsRaid, center);
             }
         } else {
             for (Map.Entry<Function<Location, ? extends com.solarrabbit.largeraids.raid.mob.Raider>, Integer> kv : raidConfig
@@ -334,7 +336,7 @@ public class LargeRaid {
                 for (int i = 0; i < count; i++) {
                     try {
                         com.solarrabbit.largeraids.raid.mob.Raider entity = supplier.apply(loc);
-                        registerSpawnedWaveEntity(entity, nmsRaid);
+                        registerSpawnedWaveEntity(entity, nmsRaid, center);
                     } catch (Throwable e) {
                         plugin.getLogger().warning("Failed to spawn wave raider: " + e.getMessage());
                         e.printStackTrace();
@@ -356,7 +358,8 @@ public class LargeRaid {
     }
 
     private void registerSpawnedWaveEntity(com.solarrabbit.largeraids.raid.mob.Raider entity,
-                                           AbstractRaidWrapper nmsRaid) {
+                                           AbstractRaidWrapper nmsRaid,
+                                           Location raidCenter) {
         Raider bukkitEntity = (Raider) entity.getBukkitEntity();
         bukkitEntity.setInvulnerable(false);
         bukkitEntity.addPotionEffect(SPAWN_PROTECTION);
@@ -366,6 +369,9 @@ public class LargeRaid {
 
         if (bukkitEntity instanceof Pillager pillager) {
             boundedPillagers.add(pillager);
+        } else if (bukkitEntity instanceof Spellcaster evoker && !(evoker instanceof Illusioner)
+                && plugin.getRaidManager().isCustomMobEntity(evoker)) {
+            EvokerGoalUtil.injectRaidFleeGoal(evoker, raidCenter);
         }
 
         if (entity instanceof RiderRaider riderRaider) {
@@ -600,10 +606,12 @@ public class LargeRaid {
             return true;
         }
         double dx = loc.getX() - center.getX();
+        double dy = loc.getY() - center.getY();
         double dz = loc.getZ() - center.getZ();
         double horizontalDistSq = dx * dx + dz * dz;
+        double totalDistSq = horizontalDistSq + dy * dy;
 
-        return horizontalDistSq >= OUT_OF_BOUNDS_SQ || horizontalDistSq <= CENTER_GLITCH_SQ;
+        return totalDistSq >= WAVE_SPAWN_MAX_DIST_SQ || horizontalDistSq <= CENTER_GLITCH_SQ;
     }
 
     private void removeRaiderAndMount(Raider raider) {
@@ -945,6 +953,13 @@ public class LargeRaid {
             int z = (int) Math.floor(center.getZ() + Math.sin(angle) * distance);
 
             int groundY = world.getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
+            double dx = (x + 0.5) - center.getX();
+            double dy = (groundY + 1.0) - center.getY();
+            double dz = (z + 0.5) - center.getZ();
+            if (dx * dx + dy * dy + dz * dz >= WAVE_SPAWN_MAX_DIST_SQ) {
+                continue;
+            }
+
             Block ground = world.getBlockAt(x, groundY, z);
             Block feet = world.getBlockAt(x, groundY + 1, z);
             Block head = world.getBlockAt(x, groundY + 2, z);

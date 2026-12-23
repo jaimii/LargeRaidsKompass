@@ -21,6 +21,7 @@ import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Evoker;
 import org.bukkit.entity.IronGolem;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -83,6 +84,8 @@ public class VanillaRaiderManager implements MobManager, Listener {
         Raider raider = (Raider) location.getWorld().spawnEntity(location, type);
         if (raider instanceof Witch witch) {
             registerRaidWitch(witch);
+        } else if (raider instanceof Evoker evoker) {
+            EvokerGoalUtil.applyEvokerSpeed(evoker);
         }
         return new VanillaRaider(raider);
     }
@@ -91,6 +94,8 @@ public class VanillaRaiderManager implements MobManager, Listener {
         Raider rider = (Raider) location.getWorld().spawnEntity(location, type);
         if (rider instanceof Witch witch) {
             registerRaidWitch(witch);
+        } else if (rider instanceof Evoker evoker) {
+            EvokerGoalUtil.applyEvokerSpeed(evoker);
         }
         Ravager ravager = (Ravager) location.getWorld().spawnEntity(location, EntityType.RAVAGER);
         ravager.addPassenger(rider);
@@ -115,6 +120,15 @@ public class VanillaRaiderManager implements MobManager, Listener {
         return nmsRaid != null && !nmsRaid.isEmpty();
     }
 
+    private boolean isRaidEvoker(Evoker evoker) {
+        if (evoker == null) return false;
+        if (evoker.getPersistentDataContainer().has(memberKey, PersistentDataType.INTEGER)) {
+            return true;
+        }
+        AbstractRaidWrapper nmsRaid = VersionUtil.getCraftRaiderWrapper(evoker).getHandle().getCurrentRaid();
+        return nmsRaid != null && !nmsRaid.isEmpty();
+    }
+
     private void startWitchTask() {
         Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             if (activeRaidWitches.isEmpty())
@@ -131,12 +145,17 @@ public class VanillaRaiderManager implements MobManager, Listener {
             }
         }, 10L, 10L);
 
-        // One-time startup scan for any Witches already loaded in the world
+        // One-time startup scan for any raid Witches and Evokers already loaded in the world
         Bukkit.getScheduler().runTask(plugin, () -> {
             for (World world : Bukkit.getWorlds()) {
                 for (Witch witch : world.getEntitiesByClass(Witch.class)) {
                     if (isRaidWitch(witch)) {
                         registerRaidWitch(witch);
+                    }
+                }
+                for (Evoker evoker : world.getEntitiesByClass(Evoker.class)) {
+                    if (isRaidEvoker(evoker)) {
+                        EvokerGoalUtil.applyEvokerSpeed(evoker);
                     }
                 }
             }
@@ -293,6 +312,8 @@ public class VanillaRaiderManager implements MobManager, Listener {
         for (Raider raider : evt.getRaiders()) {
             if (raider instanceof Witch witch) {
                 registerRaidWitch(witch);
+            } else if (raider instanceof Evoker evoker) {
+                EvokerGoalUtil.applyEvokerSpeed(evoker);
             }
         }
     }
@@ -302,6 +323,8 @@ public class VanillaRaiderManager implements MobManager, Listener {
         for (Entity entity : evt.getEntities()) {
             if (entity instanceof Witch witch && isRaidWitch(witch)) {
                 registerRaidWitch(witch);
+            } else if (entity instanceof Evoker evoker && isRaidEvoker(evoker)) {
+                EvokerGoalUtil.applyEvokerSpeed(evoker);
             }
         }
     }

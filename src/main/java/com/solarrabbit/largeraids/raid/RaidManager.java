@@ -24,10 +24,12 @@ import com.solarrabbit.largeraids.nms.AbstractRaidWrapper;
 import com.solarrabbit.largeraids.nms.AbstractRaiderWrapper;
 import com.solarrabbit.largeraids.raid.mob.Adjudicator;
 import com.solarrabbit.largeraids.raid.mob.ArchIllager;
+import com.solarrabbit.largeraids.raid.mob.KingRaider;
 import com.solarrabbit.largeraids.raid.mob.VanillaRaider;
 import com.solarrabbit.largeraids.raid.mob.manager.AdjudicatorManager;
 import com.solarrabbit.largeraids.raid.mob.manager.ArchIllagerManager;
 import com.solarrabbit.largeraids.raid.mob.manager.EvokerGoalUtil;
+import com.solarrabbit.largeraids.raid.mob.manager.KingRaiderManager;
 import com.solarrabbit.largeraids.raid.mob.manager.VanillaRaiderManager;
 import com.solarrabbit.largeraids.util.BossBarCreator;
 import com.solarrabbit.largeraids.util.VersionUtil;
@@ -37,6 +39,7 @@ import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Raid;
 import org.bukkit.Raid.RaidStatus;
+import org.bukkit.boss.BarColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -268,18 +271,34 @@ public class RaidManager implements Listener {
                 vanillaManager.registerRaidWitch(witch);
             }
         } else if (raider instanceof Spellcaster evoker) {
+            EvokerGoalUtil.applyEvokerSpeed(evoker);
             boolean isBomber = pdc.has(bomberKey, PersistentDataType.BYTE);
             boolean isNecromancer = pdc.has(necromancerKey, PersistentDataType.BYTE);
             boolean isKing = pdc.has(kingKey, PersistentDataType.BYTE);
-            if (isBomber || isNecromancer || isKing) {
-                EvokerGoalUtil.injectRaidFleeGoal(evoker, raidCenter);
-            }
             if (isKing) {
-                BossBarCreator.ensureRaidBossBar(evoker);
+                KingRaiderManager kingManager = (KingRaiderManager) plugin.getMobManagers().getMobManager(KingRaider.class);
+                if (kingManager != null) {
+                    kingManager.restoreKing(evoker, raidCenter);
+                }
+            } else if (isBomber || isNecromancer) {
+                EvokerGoalUtil.injectRaidFleeGoal(evoker, raidCenter);
             }
         } else if (raider instanceof Ravager ravager
                 && pdc.has(juggernautKey, PersistentDataType.BYTE)) {
-            BossBarCreator.ensureRaidBossBar(ravager);
+            boolean isArchMount = false;
+            for (Entity passenger : ravager.getPassengers()) {
+                if (passenger.getPersistentDataContainer().has(archIllagerKey, PersistentDataType.BYTE)) {
+                    isArchMount = true;
+                    break;
+                }
+            }
+            BarColor color = isArchMount ? BarColor.BLUE : BarColor.RED;
+            KingRaiderManager kingManager = (KingRaiderManager) plugin.getMobManagers().getMobManager(KingRaider.class);
+            if (kingManager != null) {
+                kingManager.restoreJuggernaut(ravager, color);
+            } else {
+                BossBarCreator.ensureRaidBossBar(ravager, color);
+            }
         }
     }
 
